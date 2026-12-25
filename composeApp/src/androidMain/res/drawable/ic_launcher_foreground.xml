@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized lotus petals + sindoor bindi (Bengali cultural emblem) -->
+    <path
+        android:fillColor="#FFFBF7F7"
+        android:pathData="M54,30 C60,40 62,50 54,60 C46,50 48,40 54,30 Z" />
+    <path
+        android:fillColor="#FFE4A196"
+        android:pathData="M54,60 C60,50 70,42 74,40 C72,52 64,58 54,60 Z" />
+    <path
+        android:fillColor="#FFE4A196"
+        android:pathData="M54,60 C48,50 38,42 34,40 C36,52 44,58 54,60 Z" />
+    <path
+        android:fillColor="#FFB8893D"
+        android:pathData="M54,61 C64,56 76,58 80,62 C72,68 62,67 54,61 Z" />
+    <path
+        android:fillColor="#FFB8893D"
+        android:pathData="M54,61 C44,56 32,58 28,62 C36,68 46,67 54,61 Z" />
+    <path
+        android:fillColor="#FFB8893D"
+        android:pathData="M40,68 Q54,75 68,68 Q54,71 40,68 Z" />
+    <path
+        android:fillColor="#FFB8893D"
+        android:pathData="M54,23 A3.2,3.2 0 1,0 54,29.4 A3.2,3.2 0 1,0 54,23 Z" />
+</vector>

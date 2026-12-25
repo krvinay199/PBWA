@@ -1,0 +1,709 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — PBWA (Powai Bengali Welfare Association)
+// ===============================================================
+//
+// Authority Source:
+//   - Committee admins are verified ONLY via Firebase Auth Custom Claims:
+//     request.auth.token.role == 'admin' (set via setUserRole Cloud Function / Admin SDK).
+//   - Client-supplied role fields in Firestore documents are NEVER trusted for authorization.
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - displayName: string (required on client create, 1..120 chars)
+//   - email: string (optional, valid email, max 254 chars; immutable by owner)
+//   - phone: string (optional, 1..30 chars; immutable by owner)
+//   - role: string (optional, 'admin' | 'member'; managed ONLY by Admin SDK / Cloud Functions)
+//   - linkedMemberId: string | null (optional, 1..64 chars; managed ONLY by Admin SDK)
+//   - fcmTokens: list<string> (optional, max 10 tokens, each 1..512 chars)
+//   - notificationPrefs: map (optional; allowed keys: eventUpdates, feeReminders, generalNotices - all bool)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional; recent when modified)
+//
+// Collection: members/{memberId}
+// Document ID: PBWA membership ID (e.g. PBWA-2026-0142)
+// Fields:
+//   - id: string (optional, 1..64 chars, matches memberId if present; immutable)
+//   - authUid: string | null (optional, 1..128 chars; used for owner read access)
+//   - fullName: string (required, 1..120 chars)
+//   - phone: string (required, 1..30 chars)
+//   - email: string (optional, empty string or valid email, max 254 chars)
+//   - membershipType: string (required, 1..80 chars)
+//   - status: string (required, 'ACTIVE' | 'EXPIRING_SOON' | 'INACTIVE')
+//   - annualFeeInr: int (required, 0..10000000)
+//   - amountDueInr: int (required, 0..10000000)
+//   - joinedYear: int (optional, 1950..2100)
+//   - lastPaidDate: string (optional, 0..64 chars)
+//   - nextDueDate: string (optional, 0..64 chars)
+//   - daysUntilDue: int (optional, -3650..3650)
+//   - householdSize: int (optional, 1..50)
+//   - wardOrBlock: string (optional, 0..120 chars)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: payments/{paymentId}
+// Document ID: Payment record ID (e.g. PAY-9021)
+// Fields:
+//   - id: string (optional, 1..64 chars, matches paymentId if present; immutable)
+//   - memberId: string (required, 1..64 chars; immutable)
+//   - authUid: string | null (optional, 1..128 chars; used for owner read access)
+//   - cycleYear: string (required, 1..32 chars)
+//   - amountInr: int (required, strictly positive: 1..10000000)
+//   - method: string (required, 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque' | 'Card' | 'NEFT' | 'RTGS' | 'Online' | 'Other')
+//   - referenceNo: string (required, 1..100 chars)
+//   - paidDate: string (optional, 1..64 chars)
+//   - paidAt: timestamp (optional)
+//   - notes: string (optional, 0..500 chars)
+//   - receiptPath: string (optional, max 256 chars; scoped to receipts/{memberId}/{fileName})
+//   - recordedByUid: string (optional, 1..128 chars; equals creator UID on create; immutable)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: events/{eventId}  [EXPLICITLY PUBLIC READ for Guest Home browsing]
+// Document ID: Event ID (e.g. ev-saraswati)
+// Fields:
+//   - id: string (optional, 1..64 chars; immutable)
+//   - title: string (required, 1..150 chars)
+//   - bengaliSubtitle: string (optional, 0..150 chars)
+//   - category: string (required, 'UPCOMING' | 'PAST' | 'CULTURAL' | 'SOCIAL')
+//   - isPast: bool (required; must align with category when 'PAST' or 'UPCOMING')
+//   - startAt: timestamp (optional; used for composite index isPast ASC, startAt DESC)
+//   - dateDisplay: string (optional, 0..80 chars)
+//   - timeDisplay: string (optional, 0..80 chars)
+//   - venue: string (optional, 0..200 chars)
+//   - description: string (optional, 0..4000 chars)
+//   - visualKey: string (optional, 'PUJO' | 'CULTURAL' | 'SOCIAL' | 'GALLERY_PUJO' | 'GALLERY_UTSAV')
+//   - imageUrl: string (optional, http(s) URL, max 500 chars)
+//   - rsvpCount: int (optional, 0..1000000)
+//   - highlights: list<string> (optional, max 10 items, each 1..120 chars)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: notices/{noticeId}
+// Document ID: Notice ID (e.g. not-1)
+// Fields:
+//   - id: string (optional, 1..64 chars; immutable)
+//   - title: string (required, 1..200 chars)
+//   - body: string (required, 1..5000 chars)
+//   - type: string (required, 'EVENT' | 'MEMBERSHIP_FEE' | 'EXPIRY_ALERT' | 'GENERAL')
+//   - postedDate: string (optional, 0..64 chars)
+//   - audience: string (optional, 0..80 chars)
+//   - pinned: bool (optional; used for composite index pinned DESC, createdAt DESC)
+//   - attachmentUrl: string (optional, http(s) URL, max 500 chars)
+//   - createdByUid: string (optional, 1..128 chars; equals creator UID on create; immutable)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: forms/{formId}
+// Document ID: Form ID (e.g. form-renewal-2027)
+// Fields:
+//   - id: string (optional, 1..64 chars; immutable)
+//   - title: string (required, 1..200 chars)
+//   - bengaliSubtitle: string (optional, 0..150 chars)
+//   - description: string (optional, 0..3000 chars)
+//   - type: string (required, 'EVENT' | 'MEMBERSHIP_FEE' | 'EXPIRY_ALERT' | 'GENERAL')
+//   - deadline: string (optional, 0..64 chars)
+//   - deadlineAt: timestamp (optional)
+//   - feeAmountInr: int | null (optional, 0..10000000)
+//   - isOpen: bool (optional)
+//   - fields: list (optional, max 30 field definitions)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Subcollection: forms/{formId}/submissions/{submissionId}
+// Document ID: Submission ID
+// Fields:
+//   - id: string (optional, 1..64 chars; immutable)
+//   - formId: string (required, 1..64 chars, must equal path formId; immutable)
+//   - submitterUid: string (required, 1..128 chars, must equal auth.uid on create; immutable)
+//   - memberName: string (required, 1..120 chars; immutable after create)
+//   - memberPhone: string (required, 1..30 chars; immutable after create)
+//   - submittedDate: string (optional, 0..64 chars; immutable after create)
+//   - answers: map (required, max 30 entries; immutable after create)
+//   - status: string (optional on create / must be 'PENDING' if provided; 'PENDING' | 'REVIEWED' | 'APPROVED' | 'REJECTED')
+//   - adminNote: string (optional, 0..500 chars; admin only)
+//   - reviewedByUid: string (optional, 1..128 chars; admin only)
+//   - submittedAt: timestamp (optional; recent on create; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: reminderRules/{ruleId}
+// Document ID: Rule ID (e.g. rule-30)
+// Fields:
+//   - id: string (optional, 1..64 chars; immutable)
+//   - title: string (required, 1..120 chars)
+//   - daysBeforeDue: int (required, -365..365)
+//   - enabled: bool (required)
+//   - pushEnabled: bool (required)
+//   - whatsAppTemplateEnabled: bool (optional)
+//   - messageTemplate: string (required, 1..1000 chars)
+//   - createdAt: timestamp (optional; immutable)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: reminderLogs/{logId}
+// Document ID: Dedupe key (e.g. {memberId}_{ruleId}_{yyyy-mm-dd})
+// Access: Admin read only; written exclusively by Cloud Functions Admin SDK.
+//
+// Collection: appConfig/{docId}  [EXPLICITLY PUBLIC READ for Home hero, motto, socials, contact]
+// Document ID: Config document ID (e.g. home)
+// Fields (HomeConfig schema):
+//   - orgName: string (optional, 1..150 chars; required when docId == 'home')
+//   - motto: string (optional, 0..150 chars)
+//   - bengaliMotto: string (optional, 0..150 chars)
+//   - heroTitle: string (optional, 1..200 chars; required when docId == 'home')
+//   - heroSubtitle: string (optional, 0..300 chars)
+//   - nextMajorEventName: string (optional, 0..200 chars)
+//   - nextMajorEventSubtitle: string (optional, 0..200 chars)
+//   - daysToMajorEvent: int (optional, 0..3650)
+//   - officeAddress: string (optional, 0..300 chars)
+//   - phone: string (optional, 0..40 chars)
+//   - email: string (optional, valid email, max 254 chars)
+//   - annualFeeInr: int (optional, 0..10000000)
+//   - joiningFeeInr: int (optional, 0..10000000)
+//   - bankAccountName: string (optional, 0..150 chars)
+//   - bankUpiNote: string (optional, 0..500 chars)
+//   - socialLinks: map (optional; instagram, facebook, youtube, twitter, linkedin, website — http(s) URLs)
+//   - initiatives: list (optional, max 20 items)
+//   - updatedAt: timestamp (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.role == 'admin';
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAuthUidOwner() {
+      return isAuthenticated() &&
+        'authUid' in resource.data &&
+        resource.data.authUid is string &&
+        resource.data.authUid == request.auth.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalNullableInt(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 500 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalUrl(data, field) {
+      return !(field in data) || data[field] == '' || isValidUrl(data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidList(items, maxSize) {
+      return items is list && items.size() <= maxSize;
+    }
+
+    function isValidStringAt(items, idx, minLen, maxLen) {
+      return items.size() <= idx || isValidString(items[idx], minLen, maxLen);
+    }
+
+    // Deep array validation (up to 10 items) to prevent non-string / oversized element injection
+    function isValidBoundedStringList10(items, minItemLen, maxItemLen) {
+      return items is list &&
+        items.size() <= 10 &&
+        isValidStringAt(items, 0, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 1, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 2, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 3, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 4, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 5, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 6, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 7, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 8, minItemLen, maxItemLen) &&
+        isValidStringAt(items, 9, minItemLen, maxItemLen);
+    }
+
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // Scoped receipt path matching storage.rules: receipts/{memberId}/{fileName}
+    // Uses split() instead of regex interpolation to avoid metacharacter injection via memberId.
+    function isValidReceiptPath(path, memberId) {
+      return path is string &&
+        path.size() <= 256 &&
+        path.split('/').size() == 3 &&
+        path.split('/')[0] == 'receipts' &&
+        path.split('/')[1] == memberId &&
+        path.split('/')[2].size() > 0;
+    }
+
+    function isValidIdMatch(data, docId) {
+      return !('id' in data) || (isValidString(data.id, 1, 64) && data.id == docId);
+    }
+
+    // ===============================================================
+    // Domain Validators (called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map &&
+        prefs.keys().hasOnly(['eventUpdates', 'feeReminders', 'generalNotices']) &&
+        isValidOptionalBool(prefs, 'eventUpdates') &&
+        isValidOptionalBool(prefs, 'feeReminders') &&
+        isValidOptionalBool(prefs, 'generalNotices');
+    }
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, [
+          'displayName', 'email', 'phone', 'role', 'linkedMemberId',
+          'fcmTokens', 'notificationPrefs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOptionalString(data, 'displayName', 1, 120) &&
+        (!('email' in data) || isValidEmail(data.email)) &&
+        isValidOptionalString(data, 'phone', 1, 30) &&
+        (!('role' in data) || data.role in ['admin', 'member']) &&
+        isValidOptionalNullableString(data, 'linkedMemberId', 1, 64) &&
+        (!('fcmTokens' in data) || isValidBoundedStringList10(data.fcmTokens, 1, 512)) &&
+        (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs)) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidMember(data, memberId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'authUid', 'fullName', 'phone', 'email', 'membershipType',
+          'status', 'annualFeeInr', 'amountDueInr', 'joinedYear',
+          'lastPaidDate', 'nextDueDate', 'daysUntilDue', 'householdSize',
+          'wardOrBlock', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'fullName', 'phone', 'membershipType', 'status', 'annualFeeInr', 'amountDueInr'
+        ]) &&
+        isValidIdMatch(data, memberId) &&
+        isValidOptionalNullableString(data, 'authUid', 1, 128) &&
+        isValidString(data.fullName, 1, 120) &&
+        isValidString(data.phone, 1, 30) &&
+        (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+        isValidString(data.membershipType, 1, 80) &&
+        data.status in ['ACTIVE', 'EXPIRING_SOON', 'INACTIVE'] &&
+        data.annualFeeInr is int && data.annualFeeInr >= 0 && data.annualFeeInr <= 10000000 &&
+        data.amountDueInr is int && data.amountDueInr >= 0 && data.amountDueInr <= 10000000 &&
+        isValidOptionalInt(data, 'joinedYear', 1950, 2100) &&
+        isValidOptionalString(data, 'lastPaidDate', 0, 64) &&
+        isValidOptionalString(data, 'nextDueDate', 0, 64) &&
+        isValidOptionalInt(data, 'daysUntilDue', -3650, 3650) &&
+        isValidOptionalInt(data, 'householdSize', 1, 50) &&
+        isValidOptionalString(data, 'wardOrBlock', 0, 120) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPayment(data, paymentId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'memberId', 'authUid', 'cycleYear', 'amountInr', 'method',
+          'referenceNo', 'paidDate', 'paidAt', 'notes', 'receiptPath',
+          'recordedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'memberId', 'cycleYear', 'amountInr', 'method', 'referenceNo'
+        ]) &&
+        isValidIdMatch(data, paymentId) &&
+        isValidString(data.memberId, 1, 64) &&
+        isValidOptionalNullableString(data, 'authUid', 1, 128) &&
+        isValidString(data.cycleYear, 1, 32) &&
+        data.amountInr is int && data.amountInr > 0 && data.amountInr <= 10000000 &&
+        data.method in ['UPI', 'Bank Transfer', 'Cash', 'Cheque', 'Card', 'NEFT', 'RTGS', 'Online', 'Other'] &&
+        isValidString(data.referenceNo, 1, 100) &&
+        isValidOptionalString(data, 'paidDate', 1, 64) &&
+        isValidOptionalTimestamp(data, 'paidAt') &&
+        isValidOptionalString(data, 'notes', 0, 500) &&
+        (!('receiptPath' in data) || data.receiptPath == '' || isValidReceiptPath(data.receiptPath, data.memberId)) &&
+        isValidOptionalString(data, 'recordedByUid', 1, 128) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidEvent(data, eventId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'title', 'bengaliSubtitle', 'category', 'isPast', 'startAt',
+          'dateDisplay', 'timeDisplay', 'venue', 'description', 'visualKey',
+          'imageUrl', 'rsvpCount', 'highlights', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['title', 'isPast', 'category']) &&
+        isValidIdMatch(data, eventId) &&
+        isValidString(data.title, 1, 150) &&
+        isValidOptionalString(data, 'bengaliSubtitle', 0, 150) &&
+        data.category in ['UPCOMING', 'PAST', 'CULTURAL', 'SOCIAL'] &&
+        data.isPast is bool &&
+        (data.category != 'PAST' || data.isPast == true) &&
+        (data.category != 'UPCOMING' || data.isPast == false) &&
+        isValidOptionalTimestamp(data, 'startAt') &&
+        isValidOptionalString(data, 'dateDisplay', 0, 80) &&
+        isValidOptionalString(data, 'timeDisplay', 0, 80) &&
+        isValidOptionalString(data, 'venue', 0, 200) &&
+        isValidOptionalString(data, 'description', 0, 4000) &&
+        (!('visualKey' in data) || data.visualKey in ['PUJO', 'CULTURAL', 'SOCIAL', 'GALLERY_PUJO', 'GALLERY_UTSAV']) &&
+        isValidOptionalUrl(data, 'imageUrl') &&
+        isValidOptionalInt(data, 'rsvpCount', 0, 1000000) &&
+        (!('highlights' in data) || isValidBoundedStringList10(data.highlights, 1, 120)) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidNotice(data, noticeId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'title', 'body', 'type', 'postedDate', 'audience', 'pinned',
+          'attachmentUrl', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['title', 'body', 'type']) &&
+        isValidIdMatch(data, noticeId) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.body, 1, 5000) &&
+        data.type in ['EVENT', 'MEMBERSHIP_FEE', 'EXPIRY_ALERT', 'GENERAL'] &&
+        isValidOptionalString(data, 'postedDate', 0, 64) &&
+        isValidOptionalString(data, 'audience', 0, 80) &&
+        isValidOptionalBool(data, 'pinned') &&
+        isValidOptionalUrl(data, 'attachmentUrl') &&
+        isValidOptionalString(data, 'createdByUid', 1, 128) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidForm(data, formId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'title', 'bengaliSubtitle', 'description', 'type',
+          'deadline', 'deadlineAt', 'feeAmountInr', 'isOpen', 'fields',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['title', 'type']) &&
+        isValidIdMatch(data, formId) &&
+        isValidString(data.title, 1, 200) &&
+        isValidOptionalString(data, 'bengaliSubtitle', 0, 150) &&
+        isValidOptionalString(data, 'description', 0, 3000) &&
+        data.type in ['EVENT', 'MEMBERSHIP_FEE', 'EXPIRY_ALERT', 'GENERAL'] &&
+        isValidOptionalString(data, 'deadline', 0, 64) &&
+        isValidOptionalTimestamp(data, 'deadlineAt') &&
+        isValidOptionalNullableInt(data, 'feeAmountInr', 0, 10000000) &&
+        isValidOptionalBool(data, 'isOpen') &&
+        (!('fields' in data) || isValidList(data.fields, 30)) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isFormOpen(formId) {
+      let formPath = /databases/$(database)/documents/forms/$(formId);
+      return exists(formPath) &&
+        (!('isOpen' in get(formPath).data) || get(formPath).data.isOpen == true);
+    }
+
+    function isValidSubmission(data, formId, submissionId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'formId', 'submitterUid', 'memberName', 'memberPhone',
+          'submittedDate', 'answers', 'status', 'adminNote', 'reviewedByUid',
+          'submittedAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['formId', 'submitterUid', 'memberName', 'memberPhone', 'answers']) &&
+        isValidIdMatch(data, submissionId) &&
+        isValidString(data.formId, 1, 64) &&
+        data.formId == formId &&
+        isValidString(data.submitterUid, 1, 128) &&
+        isValidString(data.memberName, 1, 120) &&
+        isValidString(data.memberPhone, 1, 30) &&
+        isValidOptionalString(data, 'submittedDate', 0, 64) &&
+        data.answers is map && data.answers.size() <= 30 &&
+        (!('status' in data) || data.status in ['PENDING', 'REVIEWED', 'APPROVED', 'REJECTED']) &&
+        isValidOptionalString(data, 'adminNote', 0, 500) &&
+        isValidOptionalString(data, 'reviewedByUid', 1, 128) &&
+        isValidOptionalTimestamp(data, 'submittedAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSubmissionStatusTransition() {
+      let prevStatus = ('status' in resource.data) ? resource.data.status : 'PENDING';
+      let nextStatus = ('status' in request.resource.data) ? request.resource.data.status : prevStatus;
+      return nextStatus == prevStatus ||
+        (prevStatus == 'PENDING' && nextStatus in ['REVIEWED', 'APPROVED', 'REJECTED']) ||
+        (prevStatus == 'REVIEWED' && nextStatus in ['APPROVED', 'REJECTED']);
+    }
+
+    function isValidReminderRule(data, ruleId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'title', 'daysBeforeDue', 'enabled', 'pushEnabled',
+          'whatsAppTemplateEnabled', 'messageTemplate', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['title', 'daysBeforeDue', 'enabled', 'pushEnabled', 'messageTemplate']) &&
+        isValidIdMatch(data, ruleId) &&
+        isValidString(data.title, 1, 120) &&
+        data.daysBeforeDue is int && data.daysBeforeDue >= -365 && data.daysBeforeDue <= 365 &&
+        data.enabled is bool &&
+        data.pushEnabled is bool &&
+        isValidOptionalBool(data, 'whatsAppTemplateEnabled') &&
+        isValidString(data.messageTemplate, 1, 1000) &&
+        isValidOptionalTimestamp(data, 'createdAt') &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSocialLinks(links) {
+      return links is map &&
+        links.keys().hasOnly(['instagram', 'facebook', 'youtube', 'twitter', 'linkedin', 'website']) &&
+        isValidOptionalUrl(links, 'instagram') &&
+        isValidOptionalUrl(links, 'facebook') &&
+        isValidOptionalUrl(links, 'youtube') &&
+        isValidOptionalUrl(links, 'twitter') &&
+        isValidOptionalUrl(links, 'linkedin') &&
+        isValidOptionalUrl(links, 'website');
+    }
+
+    function isValidAppConfig(data, docId) {
+      return hasOnlyAllowedFields(data, [
+          'orgName', 'motto', 'bengaliMotto', 'heroTitle', 'heroSubtitle',
+          'nextMajorEventName', 'nextMajorEventSubtitle', 'daysToMajorEvent',
+          'officeAddress', 'phone', 'email', 'annualFeeInr', 'joiningFeeInr',
+          'bankAccountName', 'bankUpiNote', 'socialLinks', 'initiatives',
+          'updatedAt'
+        ]) &&
+        (docId != 'home' || hasRequiredFields(data, ['orgName', 'heroTitle'])) &&
+        isValidOptionalString(data, 'orgName', 1, 150) &&
+        isValidOptionalString(data, 'motto', 0, 150) &&
+        isValidOptionalString(data, 'bengaliMotto', 0, 150) &&
+        isValidOptionalString(data, 'heroTitle', 1, 200) &&
+        isValidOptionalString(data, 'heroSubtitle', 0, 300) &&
+        isValidOptionalString(data, 'nextMajorEventName', 0, 200) &&
+        isValidOptionalString(data, 'nextMajorEventSubtitle', 0, 200) &&
+        isValidOptionalInt(data, 'daysToMajorEvent', 0, 3650) &&
+        isValidOptionalString(data, 'officeAddress', 0, 300) &&
+        isValidOptionalString(data, 'phone', 0, 40) &&
+        (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+        isValidOptionalInt(data, 'annualFeeInr', 0, 10000000) &&
+        isValidOptionalInt(data, 'joiningFeeInr', 0, 10000000) &&
+        isValidOptionalString(data, 'bankAccountName', 0, 150) &&
+        isValidOptionalString(data, 'bankUpiNote', 0, 500) &&
+        (!('socialLinks' in data) || isValidSocialLinks(data.socialLinks)) &&
+        (!('initiatives' in data) || isValidList(data.initiatives, 20)) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User profiles — strictly private (owner or admin read only; no blanket auth read).
+    // Owner may create own profile without privileged role/linkedMemberId, and update only safe fields.
+    // role and linkedMemberId are managed exclusively by Cloud Functions / Admin SDK.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        hasRequiredFields(request.resource.data, ['displayName']) &&
+        !('linkedMemberId' in request.resource.data) &&
+        (!('role' in request.resource.data) || request.resource.data.role == 'member') &&
+        (!('createdAt' in request.resource.data) || isRecent(request.resource.data.createdAt)) &&
+        (!('updatedAt' in request.resource.data) || isRecent(request.resource.data.updatedAt));
+
+      allow update: if isOwner(uid) &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'fcmTokens', 'notificationPrefs', 'updatedAt']) &&
+        areImmutableFieldsUnchanged(['role', 'linkedMemberId', 'email', 'phone', 'createdAt']) &&
+        (!('updatedAt' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          ('updatedAt' in request.resource.data && isRecent(request.resource.data.updatedAt)));
+
+      allow delete: if false;
+    }
+
+    // Membership records — owner (via authUid) or admin read; admin full write with fee validation.
+    match /members/{memberId} {
+      allow read: if isAdmin() || isAuthUidOwner();
+
+      allow create: if isAdmin() && isValidMember(request.resource.data, memberId);
+
+      allow update: if isAdmin() &&
+        isValidMember(request.resource.data, memberId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Payment ledger — owner (via authUid) or admin read; admin create/update with positive amountInr.
+    // No client deletes (immutable financial audit trail).
+    match /payments/{paymentId} {
+      allow read: if isAdmin() || isAuthUidOwner();
+
+      allow create: if isAdmin() &&
+        isValidPayment(request.resource.data, paymentId) &&
+        (!('recordedByUid' in request.resource.data) ||
+          request.resource.data.recordedByUid == request.auth.uid);
+
+      allow update: if isAdmin() &&
+        isValidPayment(request.resource.data, paymentId) &&
+        areImmutableFieldsUnchanged(['id', 'memberId', 'recordedByUid', 'createdAt']);
+
+      allow delete: if false;
+    }
+
+    // Events — explicitly public read for Guest Home browsing; admin create/update/delete.
+    match /events/{eventId} {
+      allow read: if true;
+
+      allow create: if isAdmin() && isValidEvent(request.resource.data, eventId);
+
+      allow update: if isAdmin() &&
+        isValidEvent(request.resource.data, eventId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Notices — authenticated users read; admin create/update/delete.
+    match /notices/{noticeId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() &&
+        isValidNotice(request.resource.data, noticeId) &&
+        (!('createdByUid' in request.resource.data) ||
+          request.resource.data.createdByUid == request.auth.uid);
+
+      allow update: if isAdmin() &&
+        isValidNotice(request.resource.data, noticeId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt', 'createdByUid']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Dynamic forms — authenticated users read; admin create/update/delete.
+    match /forms/{formId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAdmin() && isValidForm(request.resource.data, formId);
+
+      allow update: if isAdmin() &&
+        isValidForm(request.resource.data, formId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+
+      allow delete: if isAdmin();
+
+      // Form submissions — submitter creates own (on an open, existing form) and reads only own;
+      // admin reads all and updates review status/notes only. No client deletes.
+      match /submissions/{submissionId} {
+        allow read: if isAdmin() ||
+          (isAuthenticated() && resource.data.submitterUid == request.auth.uid);
+
+        allow create: if isAuthenticated() &&
+          isFormOpen(formId) &&
+          isValidSubmission(request.resource.data, formId, submissionId) &&
+          request.resource.data.submitterUid == request.auth.uid &&
+          (!('status' in request.resource.data) || request.resource.data.status == 'PENDING') &&
+          !('adminNote' in request.resource.data) &&
+          !('reviewedByUid' in request.resource.data) &&
+          (!('submittedAt' in request.resource.data) || isRecent(request.resource.data.submittedAt));
+
+        allow update: if isAdmin() &&
+          isValidSubmission(request.resource.data, formId, submissionId) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'adminNote', 'reviewedByUid', 'updatedAt']) &&
+          areImmutableFieldsUnchanged([
+            'id', 'formId', 'submitterUid', 'memberName', 'memberPhone',
+            'submittedDate', 'answers', 'submittedAt'
+          ]) &&
+          isValidSubmissionStatusTransition() &&
+          (!('reviewedByUid' in request.resource.data.diff(resource.data).affectedKeys()) ||
+            ('reviewedByUid' in request.resource.data && request.resource.data.reviewedByUid == request.auth.uid));
+
+        allow delete: if false;
+      }
+    }
+
+    // Automated reminder rules — admin read/write only.
+    match /reminderRules/{ruleId} {
+      allow read: if isAdmin();
+
+      allow create: if isAdmin() && isValidReminderRule(request.resource.data, ruleId);
+
+      allow update: if isAdmin() &&
+        isValidReminderRule(request.resource.data, ruleId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // Automated reminder delivery logs — admin read only; written exclusively by Admin SDK.
+    match /reminderLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // App configuration (Home hero, motto, social links, public association contact) —
+    // explicitly public read; admin write only (prevent accidental deletion of 'home' doc).
+    match /appConfig/{docId} {
+      allow read: if true;
+
+      allow create, update: if isAdmin() && isValidAppConfig(request.resource.data, docId);
+
+      allow delete: if isAdmin() && docId != 'home';
+    }
+
+    // Default deny all other paths.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

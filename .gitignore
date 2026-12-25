@@ -1,0 +1,128 @@
+# ============================================================
+# PBWA — Compose Multiplatform (Android + iOS) .gitignore
+# ============================================================
+
+# ------------------------------------------------------------
+# Gradle / Kotlin / Android Build Outputs
+# ------------------------------------------------------------
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+.cxx/
+captures/
+.externalNativeBuild/
+.navigation/
+output.json
+
+# Compiled Android artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+lint/intermediates/
+lint/generated/
+lint/outputs/
+lint/tmp/
+
+# Signing & Secrets (NEVER commit)
+*.jks
+*.keystore
+key.properties
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+
+# ------------------------------------------------------------
+# Android Studio / IntelliJ / VS Code
+# ------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.fleet/
+
+# Keep shared Gradle wrapper metadata (only ignore local caches)
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+
+# ------------------------------------------------------------
+# iOS / Xcode
+# ------------------------------------------------------------
+iosApp/build/
+iosApp/Pods/
+iosApp/.symlinks/
+**/DerivedData/
+**/xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.playground/timeline.xctimeline
+*.playground/playground.xcworkspace
+iosApp/iosApp.xcodeproj/project.xcworkspace/xcuserdata/
+iosApp/iosApp.xcodeproj/xcuserdata/
+
+# Generated Kotlin/Native frameworks
+composeApp/build/xcode-frameworks/
+composeApp/build/bin/
+
+# ------------------------------------------------------------
+# Firebase & Cloud Functions
+# ------------------------------------------------------------
+firebase/.firebase/
+firebase/functions/node_modules/
+firebase/functions/lib/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.firebaserc.local
+
+# Environment files & credentials (never commit secrets)
+.env
+.env.*
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+
+# ------------------------------------------------------------
+# Local Debug Mock Server (keep scripts, ignore runtime DB)
+# ------------------------------------------------------------
+mock-server/data/
+mock-server/__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# ------------------------------------------------------------
+# Node / Misc Tooling
+# ------------------------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# ------------------------------------------------------------
+# macOS / Windows OS Metadata
+# ------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini

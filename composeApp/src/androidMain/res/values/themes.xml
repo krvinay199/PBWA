@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.PBWA" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FF4A1420</item>
+        <item name="android:navigationBarColor">#FFFBF7F7</item>
+        <item name="android:windowBackground">#FFFBF7F7</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
+    </style>
+</resources>
