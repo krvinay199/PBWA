@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
@@ -62,8 +63,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
+
+private const val MAX_PDF_BYTES = 250L * 1024L * 1024L
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -72,6 +73,22 @@ actual fun PlatformDocumentViewer(
     isPdf: Boolean,
     modifier: Modifier
 ) {
+    if (!isAllowedPbwaUrl(url)) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(PbwaColors.IvoryCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "This document link is not allowed.\nOnly secure https://pbwa.in links can be opened.",
+                style = MaterialTheme.typography.bodyMedium.copy(color = PbwaColors.RoyalMaroon),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(24.dp)
+            )
+        }
+        return
+    }
     if (isPdf) {
         NativeAndroidPdfViewer(url = url, modifier = modifier)
     } else {
@@ -106,12 +123,24 @@ private fun FlipbookAndroidWebViewer(
                     setBackgroundColor(Color.WHITE)
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     settings.apply {
+                        // JavaScript is required by the pbwa.in flipbook viewer, but
+                        // file/content access, DOM storage, popups and mixed content are locked down.
                         javaScriptEnabled = true
-                        domStorageEnabled = true
-                        allowFileAccess = true
-                        mediaPlaybackRequiresUserGesture = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        javaScriptCanOpenWindowsAutomatically = true
+                        domStorageEnabled = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        mediaPlaybackRequiresUserGesture = true
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        javaScriptCanOpenWindowsAutomatically = false
+                        setSupportMultipleWindows(false)
+                        setGeolocationEnabled(false)
+                        @Suppress("DEPRECATION")
+                        allowFileAccessFromFileURLs = false
+                        @Suppress("DEPRECATION")
+                        allowUniversalAccessFromFileURLs = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            safeBrowsingEnabled = true
+                        }
                         builtInZoomControls = true
                         displayZoomControls = false
                         setSupportZoom(true)
@@ -120,6 +149,12 @@ private fun FlipbookAndroidWebViewer(
                         cacheMode = WebSettings.LOAD_DEFAULT
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url?.toString() ?: return true
+                            // Block navigation/redirects away from approved HTTPS pbwa.in hosts.
+                            return !isAllowedPbwaUrl(target)
+                        }
+
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             isLoading = true
                             errorMsg = null
@@ -254,42 +289,44 @@ private fun NativeAndroidPdfViewer(
         withContext(Dispatchers.IO) {
             runCatching {
                 val cacheFolder = File(context.cacheDir, "pbwa_pdfs").apply { mkdirs() }
-                val fileName = "doc_${url.hashCode().toUInt()}.pdf"
+                val fileName = "${cacheKeyForUrl(url)}.pdf"
                 val dest = File(cacheFolder, fileName)
                 if (dest.exists() && dest.length() > 1024L) {
                     localFile = dest
                     return@runCatching
                 }
                 val tmp = File(cacheFolder, "$fileName.tmp")
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    connect()
-                }
-                if (conn.responseCode !in 200..299) {
-                    error("Server returned HTTP ${conn.responseCode}")
-                }
-                val contentLength = conn.contentLengthLong
-                totalMb = if (contentLength > 0) contentLength / (1024f * 1024f) else 0f
-                conn.inputStream.use { input ->
-                    tmp.outputStream().use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var totalRead = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            totalRead += read
-                            downloadedMb = totalRead / (1024f * 1024f)
-                            if (contentLength > 0) {
-                                progress = (totalRead.toFloat() / contentLength).coerceIn(0f, 1f)
+                val conn = openAllowedConnection(
+                    url = url,
+                    connectTimeoutMs = 15_000,
+                    readTimeoutMs = 30_000
+                )
+                try {
+                    val contentLength = conn.contentLengthLong
+                    if (contentLength > MAX_PDF_BYTES) error("PDF is too large")
+                    totalMb = if (contentLength > 0) contentLength / (1024f * 1024f) else 0f
+                    conn.inputStream.use { input ->
+                        tmp.outputStream().use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            var totalRead = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                totalRead += read
+                                if (totalRead > MAX_PDF_BYTES) error("PDF is too large")
+                                output.write(buffer, 0, read)
+                                downloadedMb = totalRead / (1024f * 1024f)
+                                if (contentLength > 0) {
+                                    progress = (totalRead.toFloat() / contentLength).coerceIn(0f, 1f)
+                                }
                             }
                         }
                     }
+                } finally {
+                    conn.disconnect()
                 }
                 if (dest.exists()) dest.delete()
-                tmp.renameTo(dest)
+                if (!tmp.renameTo(dest)) error("Could not save PDF")
                 localFile = dest
             }.onFailure { err ->
                 errorMsg = err.message ?: "Could not load PDF"

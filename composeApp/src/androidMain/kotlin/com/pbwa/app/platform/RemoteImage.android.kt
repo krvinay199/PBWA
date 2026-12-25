@@ -5,23 +5,36 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+
+private const val MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
 
 actual suspend fun fetchRemoteImageBitmap(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
-    if (!url.startsWith("http://") && !url.startsWith("https://")) return@withContext null
+    // Only secure pbwa.in URLs are fetched; redirects are validated hop-by-hop.
+    if (!isAllowedPbwaUrl(url)) return@withContext null
     var connection: HttpURLConnection? = null
     runCatching {
-        connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000
-            readTimeout = 8000
-            instanceFollowRedirects = true
-            connect()
+        connection = openAllowedConnection(
+            url = url,
+            connectTimeoutMs = 8_000,
+            readTimeoutMs = 8_000
+        )
+        val bytes = connection!!.inputStream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > MAX_REMOTE_IMAGE_BYTES) throw IOException("Image too large")
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
         }
-        if (connection?.responseCode !in 200..299) return@withContext null
-        connection?.inputStream?.use { stream ->
-            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-        }
+        if (bytes.isEmpty()) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
     }.getOrNull().also {
         connection?.disconnect()
     }
